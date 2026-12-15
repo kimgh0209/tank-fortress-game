@@ -34,6 +34,10 @@
   .msg{color:#ffd37a;font-size:14px;margin:6px 0;min-height:18px}
   .room{display:flex;align-items:center;gap:8px;background:#0f1420;border-radius:8px;padding:8px 10px;margin:6px 0}
   .room .grow{flex:1}
+  .badge{display:inline-block;padding:2px 9px;border-radius:6px;font-weight:700;color:#111;font-size:13px}
+  .xpbar{position:relative;height:17px;background:#0f1420;border-radius:9px;overflow:hidden;margin:6px 0}
+  .xpbar i{display:block;height:100%;background:linear-gradient(90deg,#4fd6c8,#7dff9a)}
+  .xpbar span{position:absolute;inset:0;text-align:center;font-size:12px;line-height:17px;font-weight:700;text-shadow:0 1px 2px #000}
   .help{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:13px;color:#aab6c8}
   .help b{color:#fff;background:#2a3140;border-radius:4px;padding:1px 7px;font-weight:600}
   .touch{display:none;-webkit-user-select:none;user-select:none;touch-action:none}
@@ -77,6 +81,7 @@
         <h2>🎯 탱크 포격전</h2>
         <div class="sub">옛날 포트리스처럼 각도와 파워, 바람을 계산해 상대 탱크를 맞혀 보세요.</div>
         <div class="row" style="margin-top:12px"><label>내 이름 <input id="myName" maxlength="7"></label></div>
+        <div id="profile"></div>
         <button class="big" data-go="ai">🤖 AI와 대전 (혼자 하기)</button>
         <button class="big" data-go="local" style="background:#2f8a57">👨‍👩‍👧 한 화면에서 같이 하기 (최대 4명)</button>
         <button class="big" data-go="online" style="background:#8a4fd0">🌐 온라인 방 (가족·친구와 따로따로)</button>
@@ -117,8 +122,17 @@
         <div class="row"><button id="leaveRoom">방 나가기</button></div>
       </div>
 
+      <div class="scr" id="scrPause">
+        <h2>⏸ 일시정지</h2>
+        <div class="sub" id="pauseNote"></div>
+        <button class="big" id="pResume">▶ 계속하기</button>
+        <button class="big" id="pRestart" style="background:#2f8a57">🔄 처음부터 다시</button>
+        <button class="big" id="pQuit" style="background:#a83a3a">⏹ 게임 끝내기</button>
+      </div>
+
       <div class="scr" id="scrOver">
         <h2 id="overTitle"></h2>
+        <div id="overXp"></div>
         <div class="row"><button id="overAgain" style="background:#2d5fd0">다시 하기</button><button id="overMenu">메뉴로</button></div>
       </div>
     </div>
@@ -138,6 +152,7 @@
     <span><b>↑ ↓</b> 각도 (<b>Shift</b> 누르면 미세 조정)</span>
     <span><b>Space</b> 꾹 눌러 충전, 떼면 발사</span>
     <span><b>1 2 3</b> 무기 (탱크마다 달라요)</span>
+    <span><b>Esc</b> 일시정지/메뉴</span>
     <span><b>S</b> 실드 <b>H</b> 수리 <b>T</b> 텔레포트 <b>D</b> 2배탄</span>
   </div>
 </div>
@@ -197,6 +212,10 @@ for(const k in KINDS)KINDS[k].id=k;
 const ITEM_KEYS=['shield','heal','tele','dbl'];
 const ITEMS={shield:{k:'s',label:'실드',icon:'🛡'},heal:{k:'h',label:'수리',icon:'🔧'},tele:{k:'t',label:'텔레포트',icon:'🌀'},dbl:{k:'d',label:'2배탄',icon:'⚡'}};
 const TURN_SEC=45;
+const RANKS=['이병','일병','상병','병장','하사','중사','상사','원사','소위','중위','대위','소령','중령','대령','준장','소장','중장','대장'];
+const RANK_XP=[0,100,250,450,700,1000,1400,1900,2500,3200,4000,5000,6200,7600,9200,11000,13500,16500];
+const rankCol=i=>i<4?'#9fb88a':i<8?'#7db4f0':i<11?'#f0cc55':i<14?'#f59a48':'#ef5a4d';
+const rankOf=xp=>{let i=0;while(i+1<RANK_XP.length&&xp>=RANK_XP[i+1])i++;return i};
 const THEMES=[
   {name:'초원',sky:['#2f7fd8','#c5e9ff'],m1:'#8db3d4',m2:'#6c97bf',grass:'#62c957',grass2:'#2d7a33',dirt:['#aa7840','#46301a'],cloud:'#ffffffd0',sun:{x:780,y:95,r:34,c:'#fff3b0'},debris:'#8a5a2b'},
   {name:'노을',sky:['#3a2670','#ffb070'],m1:'#8a4f86',m2:'#5e3470',grass:'#a6b83e',grass2:'#5f7a2a',dirt:['#93503a','#3a2018'],cloud:'#ffc9a0b0',sun:{x:260,y:300,r:46,c:'#ffd27a'},debris:'#7a4030'},
@@ -290,6 +309,7 @@ function groundY(x,from){
 
 // ---------- 게임 상태 ----------
 let tanks=[],cur=0,wind=0,state='menu',shells=[],parts=[],floats=[],toasts=[];
+let paused=false,awarded=false,lastAward=null;
 let timer=0,charging=false,power=0,shake=0,winner=-1,sel=0,turnNo=0,turnT=0,moveApplied=false;
 let pendingItems=[],pendingMoves={},aiPlan=null,online=null,lastCfg=null;
 const keys={};let shiftHeld=false;
@@ -303,12 +323,12 @@ function startGame(cfg){
     const k=KINDS[p.kind]||KINDS.cannon;
     const x=clamp((i+0.5)*W/n+srand(-25,25),40,W-40);
     const t={idx:i,x:Math.round(x*10)/10,y:0,kind:k,name:p.name||('P'+(i+1)),color:COLORS[i],ctrl:p.ctrl,level:p.level||2,uid:p.uid,
-      hp:k.hp,maxhp:k.hp,alive:true,angle:x<W/2?55:125,dir:x<W/2?1:-1,last:0,fuel:k.fuel,ammo:[99,3,2],
+      hp:k.hp,maxhp:k.hp,alive:true,dmg:0,kills:0,isAI:p.isAI!=null?p.isAI:p.ctrl==='ai',xp:p.xp!=null?p.xp:(p.ctrl==='human'?getProf(p.name||'').xp:0),angle:x<W/2?55:125,dir:x<W/2?1:-1,last:0,fuel:k.fuel,ammo:[99,3,2],
       items:{shield:1,heal:1,tele:1,dbl:1},shield:false,dbl:false,skips:0};
     return t;
   });
   for(const t of tanks)t.y=groundY(t.x,0);
-  cur=Math.floor(srng()*n);turnNo=0;shells=[];parts=[];floats=[];toasts=[];pendingMoves={};winner=-1;rings=[];fires=[];bolts=[];flash=0;
+  cur=Math.floor(srng()*n);turnNo=0;shells=[];parts=[];floats=[];toasts=[];pendingMoves={};winner=-1;awarded=false;lastAward=null;paused=false;rings=[];fires=[];bolts=[];flash=0;
   $('ui').style.display='none';$('stage').classList.add('playing');
   beginTurn(true);
   $('who').textContent=online?'온라인 대전':'';
@@ -355,6 +375,12 @@ addEventListener('keydown',e=>{
   const k=e.key.length===1?e.key.toLowerCase():e.key;
   if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(k))e.preventDefault();
   if(e.repeat&&k===' ')return;
+  if(k==='Escape'||k==='p'){
+    if(state==='menu'||state==='over')return;
+    if($('scrPause').style.display==='block'&&$('ui').style.display==='flex')closePause();else openPause();
+    return;
+  }
+  if(paused)return;
   initAudio();keys[k]=true;
   if(k==='Shift')shiftHeld=true;
   if(k==='f'){fineMode=!fineMode}
@@ -464,6 +490,7 @@ function explode(x,y,s){
       let dmg=w.dmg*s.mul*(1-d/reach*0.75);
       if(t.shield){dmg*=0.35;t.shield=false;floats.push({x:t.x,y:t.y-50,text:'🛡 방어!',life:60,color:'#8fd3ff'})}
       dmg=Math.max(1,Math.ceil(dmg));t.hp=Math.max(0,t.hp-dmg);
+      if(s.owner!==t.idx&&tanks[s.owner]){tanks[s.owner].dmg+=dmg;if(t.hp<=0)tanks[s.owner].kills++}
       floats.push({x:t.x,y:t.y-30,text:'-'+dmg,life:60,color:'#ff6b6b'});
       if(t.hp<=0)killTank(t);
     }
@@ -649,7 +676,7 @@ function updateAI(t){
 // ---------- 업데이트 ----------
 function update(){
   isTouch=touchMQ.matches;
-  if(state==='menu')return;
+  if(state==='menu'||paused)return;
   if(shake>0)shake*=0.9;if(shake<.2)shake=0;
   for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.x+=p.vx;p.y+=p.vy;p.vy+=p.g;p.life--;if(p.life<=0)parts.splice(i,1)}
   for(let i=floats.length-1;i>=0;i--){const f=floats[i];f.y-=0.5;f.life--;if(f.life<=0)floats.splice(i,1)}
@@ -706,6 +733,12 @@ function endTurn(){
   }else beginTurn(false);
 }
 function showOver(){
+  awardXP();
+  const ox=$('overXp');ox.replaceChildren();
+  for(const r of(lastAward||[])){
+    ox.append(h('div',{class:'row'},badge(r.after),h('b',{},r.name),h('span',{class:'sub'},`+${r.xp} XP · 피해 ${r.dmg} · 격파 ${r.kills}`)));
+    if(r.after>r.before)ox.append(h('div',{class:'msg'},`🎉 계급 상승! ${RANKS[r.before]} → ${RANKS[r.after]}`));
+  }
   $('overTitle').textContent=winner<0?'무승부!':`🏆 ${tanks[winner].name} 승리!`;
   $('overAgain').style.display=online?'none':'';
   $('ui').style.display='flex';showScr('scrOver');
@@ -881,8 +914,8 @@ function drawCards(){
     const x=x0+i*(cw+gap);
     panel(x,8,cw,38,9,(t.idx===cur&&state!=='over')?'#ffe14a':null);
     ctx.fillStyle=t.color;ctx.beginPath();ctx.arc(x+10,22,4.5,0,7);ctx.fill();
-    txt((t.ctrl==='ai'?'🤖':'')+t.name,x+19,26,12,t.alive?'#fff':'#777');
-    txt(t.kind.label,x+19,40,9,'#9fb0cc');
+    txt((t.isAI?'🤖':'')+t.name,x+19,26,12,t.alive?'#fff':'#777');
+    txt((t.isAI?'AI':RANKS[rankOf(t.xp)])+' · '+t.kind.label,x+19,40,9,t.isAI?'#9fb0cc':rankCol(rankOf(t.xp)));
     const bx0=x+98,bw=cw-108;
     bar(bx0,15,bw,14,t.alive?t.hp/t.maxhp:0,t.alive?hpCol(t.hp/t.maxhp):'#555');
     if(t.alive)txt(t.hp+(t.shield?' 🛡':''),bx0+bw/2,26,11,'#fff','center');
@@ -952,18 +985,58 @@ function loop(now){
   draw();requestAnimationFrame(loop);
 }
 
+// ================= 계급(레벨) =================
+function profiles(){try{return JSON.parse(store('tk_prof')||'{}')||{}}catch(e){return {}}}
+function getProf(name){const p=profiles()[name];return p?{xp:p.xp|0,wins:p.wins|0,games:p.games|0}:{xp:0,wins:0,games:0}}
+function saveProf(name,p){const all=profiles();all[name]=p;store('tk_prof',JSON.stringify(all))}
+function badge(i){return h('span',{class:'badge',style:'background:'+rankCol(i)},RANKS[i])}
+function renderProfile(){
+  const box=$('profile');if(!box)return;box.replaceChildren();
+  const p=getProf(myName),i=rankOf(p.xp),next=RANK_XP[i+1];
+  box.append(h('div',{class:'row'},badge(i),h('b',{},myName),h('span',{class:'sub'},`Lv.${i+1} · ${p.wins}승 / ${p.games}판`)));
+  if(next!=null){const pct=(p.xp-RANK_XP[i])/(next-RANK_XP[i])*100;
+    box.append(h('div',{class:'xpbar'},h('i',{style:`width:${pct}%`}),h('span',{},`${p.xp} / ${next} XP  (다음: ${RANKS[i+1]})`)))}
+  else box.append(h('div',{class:'sub'},`👑 최고 계급 대장! (${p.xp} XP)`));
+}
+function awardXP(){
+  if(awarded)return;awarded=true;const res=[];
+  for(const t of tanks){
+    if(!(online?t.uid===myId:t.ctrl==='human'))continue;
+    const others=tanks.filter(o=>o!==t);
+    const f=others.length?others.reduce((a,o)=>a+(o.isAI?([0,.6,1,1.5][o.level]||1):1.2),0)/others.length:1;
+    const won=winner===t.idx;
+    const xp=Math.max(5,Math.round((15+Math.min(40,Math.floor(t.dmg/4))+t.kills*20+(won?60:0))*f));
+    const p=getProf(t.name),before=rankOf(p.xp);
+    p.xp+=xp;p.games++;if(won)p.wins++;saveProf(t.name,p);
+    res.push({name:t.name,xp,won,before,after:rankOf(p.xp),total:p.xp,dmg:t.dmg,kills:t.kills});
+  }
+  lastAward=res;
+}
+
 // ================= 메뉴 / 온라인 =================
 let myName=store('tk_name')||'플레이어';
 let db=null,myId=null,cloudReady=false,cloudTried=false;
 function showScr(id){document.querySelectorAll('.scr').forEach(s=>s.style.display=s.id===id?'block':'none');$('ui').style.display='flex'}
 function toMenu(){
   leaveRoomCleanup(false);
-  state='menu';tanks=[];online=null;$('stage').classList.remove('playing');$('who').textContent='';
+  paused=false;state='menu';tanks=[];online=null;$('stage').classList.remove('playing');renderProfile();$('who').textContent='';
   showScr('scrMain');
 }
 $('myName').value=myName;
-$('myName').addEventListener('input',e=>{myName=e.target.value.trim().slice(0,7)||'플레이어';store('tk_name',myName)});
-$('btnMenu').addEventListener('click',toMenu);
+$('myName').addEventListener('input',e=>{myName=e.target.value.trim().slice(0,7)||'플레이어';store('tk_name',myName);renderProfile()});
+$('btnMenu').addEventListener('click',()=>{if(state==='menu')toMenu();else openPause()});
+function openPause(){
+  if(state==='menu')return;
+  if(state==='over'){toMenu();return}
+  paused=!online;charging=false;
+  $('pauseNote').textContent=online?'온라인 대전은 멈출 수 없어요. 뒤에서 게임이 계속 진행돼요. 끝내면 이번 판 경험치는 없어요.':'게임이 멈췄어요. 끝내면 이번 판 경험치는 없어요.';
+  $('pRestart').style.display=online?'none':'';
+  showScr('scrPause');
+}
+function closePause(){paused=false;$('ui').style.display='none'}
+$('pResume').addEventListener('click',closePause);
+$('pRestart').addEventListener('click',()=>{paused=false;if(lastCfg)startGame({...lastCfg,seed:Math.floor(Math.random()*2e9)})});
+$('pQuit').addEventListener('click',()=>{paused=false;toMenu()});
 document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>{
   const g=b.dataset.go;if(g==='online')openLobby();else openSetup(g);
 }));
@@ -1049,7 +1122,7 @@ const kindSel=$('roomKind');
 Object.entries(KINDS).forEach(([v,k])=>kindSel.append(h('option',{value:v},`${k.label} · ${k.desc}`)));
 kindSel.addEventListener('change',()=>{
   myKind=kindSel.value;
-  if(R&&db)db.doc(`rooms/${R.id}/members/${myId}`).set({uid:myId,name:myName,kind:myKind,t:R.joinT}).catch(()=>{});
+  if(R&&db)db.doc(`rooms/${R.id}/members/${myId}`).set({uid:myId,name:myName,kind:myKind,t:R.joinT,xp:getProf(myName).xp}).catch(()=>{});
 });
 async function createRoom(name,max){
   if(!db)return;
@@ -1067,7 +1140,7 @@ function enterRoom(data,isHost){
   R={id:data.id,isHost,data,members:{},unsubs:[],started:false,joinT:Date.now(),gotMembers:false};
   kindSel.value=myKind;
   const mine=db.doc(`rooms/${R.id}/members/${myId}`);
-  mine.set({uid:myId,name:myName,kind:myKind,t:R.joinT}).catch(()=>{$('roomMsg').textContent='참가 정보를 저장하지 못했어요. (쓰기 권한이 필요해요)'});
+  mine.set({uid:myId,name:myName,kind:myKind,t:R.joinT,xp:getProf(myName).xp}).catch(()=>{$('roomMsg').textContent='참가 정보를 저장하지 못했어요. (쓰기 권한이 필요해요)'});
   R.unsubs.push(db.doc('rooms/'+R.id).onSnapshot(s=>{
     if(!R)return;
     if(!s.exists){if(!R.started){const m='방이 사라졌어요.';leaveRoomCleanup(false);openLobby().then(()=>{$('cloudMsg').textContent=m})}return}
@@ -1087,7 +1160,7 @@ function hostSync(){
   if(!R||!R.isHost||R.started||!R.gotMembers)return;
   const ms=Object.values(R.members).sort((a,b)=>a.t-b.t);
   if(!ms.length)return;
-  const humans=ms.map(m=>({uid:m.uid,name:m.name,kind:m.kind}));
+  const humans=ms.map(m=>({uid:m.uid,name:m.name,kind:m.kind,xp:m.xp|0}));
   const ais=R.data.ais||[];
   const players=[...humans,...ais].slice(0,R.data.max);
   if(JSON.stringify(players)!==JSON.stringify(R.data.players))db.doc('rooms/'+R.id).update({players,ais}).catch(()=>{});
@@ -1141,7 +1214,7 @@ function leaveRoomCleanup(){
 }
 function beginOnline(room){
   const players=room.players.map(p=>({
-    name:p.name,kind:p.kind,uid:p.uid,level:p.level||2,
+    name:p.name,kind:p.kind,uid:p.uid,level:p.level||2,xp:p.xp|0,isAI:!!p.ai,
     ctrl:p.uid===myId?'human':(p.ai?(R.isHost?'ai':'remote'):'remote')
   }));
   startGame({players,seed:room.seed,online:{rid:room.id,isHost:R.isHost},online_:1});
@@ -1156,7 +1229,7 @@ function writeMove(m){
   db.doc(`rooms/${R.id}/moves/${pad(m.n)}`).set(o).catch(()=>toast('⚠ 전송 실패 — 연결을 확인해 주세요'));
 }
 
-showScr('scrMain');
+renderProfile();showScr('scrMain');
 requestAnimationFrame(loop);
 </script>
 </body>
