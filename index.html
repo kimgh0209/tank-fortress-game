@@ -748,7 +748,7 @@ function planAI(t){
   const lvl=t.level,enemies=tanks.filter(o=>o!==t&&o.alive);
   if(!enemies.length)return{x:t.x,ang:t.angle,pw:50,wi:0,items:[]};
   // AI도 바람을 정확히 모른다: 쉬울수록 크게 틀리게 읽는다
-  const aw=wind*(1+gauss([0,1.2,.7,.35][lvl]))+gauss([0,4,2.2,1][lvl]);
+  const aw=wind*(1+gauss([0,1.3,.9,.5][lvl]))+gauss([0,4.5,3,1.6][lvl]);
   const cand=[{dx:0,x:t.x,y:t.y}];
   if(lvl>=2)for(const dx of(lvl>=3?[-60,-30,30,60]:[-40,40])){const r=walkTarget(t,dx);if(r)cand.push({dx,x:r.x,y:r.y})}
   let wi=0;
@@ -780,9 +780,9 @@ function planAI(t){
     }
   }
   // 오차(쉬움은 많이 빗나감) + 가끔 대실수
-  const noiseA=[0,11,4.5,2.2][lvl],noiseP=[0,16,7,3.5][lvl];
+  const noiseA=[0,13,6.5,3.6][lvl],noiseP=[0,18,10,5.5][lvl];
   let ang=best.ang+gauss(noiseA),pw=best.pw+gauss(noiseP);
-  if(Math.random()<[0,.3,.12,.04][lvl]){ang+=gauss(18);pw+=gauss(25)}
+  if(Math.random()<[0,.35,.18,.08][lvl]){ang+=gauss(18);pw+=gauss(25)}
   const items=[];
   if(t.items.heal>0&&t.hp<t.maxhp*0.4)items.push('heal');
   if(lvl>=2&&t.items.shield>0&&!t.shield&&t.hp<t.maxhp*0.7)items.push('shield');
